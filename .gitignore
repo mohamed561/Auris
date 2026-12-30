@@ -5,3 +5,6 @@ dist
 .env.*
 SYNC_KEY.txt
 /art-originals/
+
+.vercel
+.env*

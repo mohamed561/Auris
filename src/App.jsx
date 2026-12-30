@@ -91,16 +91,12 @@ export default function App() {
   // Titles, authors and covers follow the book to every device; the newest edit wins.
   const syncMeta = async () => {
     try {
-      const { meta, items } = await pullAll();
+      const { meta } = await pullAll();
       let changed = false;
       for (const b of await getAll()) {
         const m = meta[b.id], t = b.metaAt || b.addedAt || 0;
         if (m && m.metaAt > t) { await putBook({ ...b, title: m.title, author: m.author, coverUrl: m.coverUrl, metaAt: m.metaAt }); changed = true; }
         else if (t > (m?.metaAt || 0)) pushMeta({ ...b, metaAt: t }).catch(() => {});
-      }
-      for (const b of await getAll()) {
-        const r = items[b.id];
-        if (r && r.device !== device() && r.updatedAt > (b.updatedAt || 0)) { await putBook({ ...b, part: r.part || 0, position: r.position, finished: r.finished, updatedAt: r.updatedAt }); changed = true; }
       }
       const ids = new Set((await getAll()).map((b) => b.id));
       setRemote(Object.entries(meta).filter(([id]) => !ids.has(id)).map(([id, m]) => ({ id, title: String(m.title || ''), author: String(m.author || ''), coverUrl: String(m.coverUrl || ''), remote: true })));
@@ -131,13 +127,8 @@ export default function App() {
     refresh();
     try { await push(toItem(nb), keepalive); await putBook({ ...nb, dirty: false }); } catch {}
   }
-  // Opening a book last played on another device jumps there automatically (the player starts 10 seconds earlier).
+  // Keep each device at its own play position until the listener asks to sync from another device.
   async function start(b, files, widgetAction = '') {
-    const remote = (await pull().catch(() => ({})))[b.id];
-    if (remote && remote.device !== device() && remote.updatedAt > (b.updatedAt || 0)) {
-      b = { ...b, part: remote.part || 0, position: remote.position, finished: remote.finished, updatedAt: remote.updatedAt };
-      await putBook(b);
-    }
     setCur({ book: b, files, n: Date.now(), widgetAction });
     setFull(true);
   }
@@ -380,6 +371,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
   const cover = useCover(book);
   const [coverAccent, setCoverAccent] = useState('');
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [playing, setPlaying] = useState(false), [rate, setRate] = useState(1), [badge, setBadge] = useState(''), [part, setPart] = useState(0);
+  const [syncing, setSyncing] = useState(false), [syncNotice, setSyncNotice] = useState('');
   const [progressScope, setProgressScope] = useState('title');
   const tap = useRef({ n: 0, dir: 0, timer: 0 });
   const [sheet, setSheet] = useState(null), [sleep, setSleep] = useState(null), [boosted, setBoosted] = useState(false);
@@ -442,6 +434,33 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
   };
   const toggle = () => { const el = a.current; el.paused ? el.play() : el.pause(); };
   const seek = (v) => { const el = a.current; el.currentTime = Math.min(Math.max(0, v), el.duration || v); setT(el.currentTime); };
+  const syncToLatestPlay = async () => {
+    if (!localStorage.getItem('syncKey')) { setSyncNotice('Set a sync key in Profile → Device and sync first.'); return; }
+    setSyncing(true); setSyncNotice('Checking for the latest play…');
+    try {
+      const latest = (await pull())[book.id];
+      const local = await getBook(book.id);
+      if (!latest) { setSyncNotice('No synced play was found for this book.'); return; }
+      if ((latest.updatedAt || 0) <= (local?.updatedAt || book.updatedAt || 0)) { setSyncNotice('This device is already at the latest saved play.'); return; }
+      const nextPart = Math.max(0, Math.min(files.length - 1, Number(latest.part) || 0));
+      const nextPosition = Math.max(0, Number(latest.position) || 0);
+      if (latest.finished) {
+        await onSave({ part: nextPart, position: nextPosition, finished: true });
+        setSyncNotice(`Synced finished status from ${latest.device || 'another device'}.`);
+        return;
+      }
+      if (nextPart === partRef.current) seek(nextPosition);
+      else load(nextPart, nextPosition, !a.current.paused);
+      await onSave({ part: nextPart, position: nextPosition, duration: Number(latest.duration) || dur, finished: false });
+      setSyncNotice(`Synced to ${fmt(nextPosition)} from ${latest.device || 'another device'}.`);
+    } catch (e) {
+      setSyncNotice(String(e.message).includes('401') ? 'This sync key is not accepted by the server.' : String(e.message).includes('503') ? 'Sync storage is unavailable. Reconnect the Redis database in Vercel.' : 'Could not reach the sync server. Check the connection and try again.');
+    } finally { setSyncing(false); }
+  };
+  const syncAction = () => localStorage.getItem('syncKey') ? <div className="player-sync" aria-live="polite">
+    <button className="sync-latest" disabled={syncing} onClick={syncToLatestPlay}>{syncing ? 'Checking…' : 'Sync to latest play'}</button>
+    {syncNotice && <small>{syncNotice}</small>}
+  </div> : null;
   const skip = (dir) => {
     const k = tap.current;
     k.n = k.timer && k.dir === dir ? k.n + 1 : 1; k.dir = dir;
@@ -545,6 +564,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
           <input className="wave-range" type="range" min="0" max={progressDuration} step="1" value={progressPosition} aria-label="Seek audiobook" onChange={(e) => seek(progressStart + Number(e.target.value))} />
         </div>
       </div>
+      {syncAction()}
       {files.length > 1 && (
         <div className="partnav">
           <button className="ghost" disabled={part === 0} onClick={() => load(part - 1, 0, playing)}>Previous part</button>
@@ -571,6 +591,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
           <div className="fsart"><BookArtwork src={cover} title={book.title} author={book.author} record spinning={playing} />{badge && <span className="badge">{badge}</span>}</div>
           <p className="fstime"><b>{fmt(t)}</b> | {fmt(dur)}</p>
           <h2 className="bt">{book.title}</h2>
+          {syncAction()}
           <div className="ctl">
             <button className={sleep ? 'ctl-icon on' : 'ctl-icon'} aria-label={sleep ? 'Sleep timer set' : 'Sleep timer'} aria-pressed={!!sleep} onClick={() => setSheet('sleep')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8 7.5 5.5M19 8l-2.5-2.5M8 19h8M9.5 21h5"/><circle cx="12" cy="13" r="6"/><path d="M12 10v3l2 1.5"/></svg></button>
             <button className="sk" aria-label="Back 10 seconds" onClick={() => skip(-1)}><svg viewBox="0 0 24 24"><path d="M17 5v14L6 12z" /></svg><small>10</small></button>
@@ -785,7 +806,7 @@ function DeviceBox() {
   useEffect(() => {
     if (!k) { setS('Add the same sync key on your other device to sync.'); return; }
     let active = true;
-    pull().then(() => { if (active) setS('Connected to the sync server.'); }).catch(() => { if (active) setS('Could not connect. Check this device’s sync key and server.'); });
+    pull().then(() => { if (active) setS('Connected to the sync server.'); }).catch((e) => { if (active) setS(String(e.message).includes('503') ? 'Sync storage is unavailable. Reconnect the Redis database.' : 'Could not connect. Check this device’s sync key and server.'); });
     return () => { active = false; };
   }, []);
   const unlock = async () => {
@@ -797,7 +818,7 @@ function DeviceBox() {
     localStorage.setItem('syncKey', k.trim());
     if (!k.trim()) { setS('Saved on this device. Add the same sync key on your other device to sync.'); return; }
     try { await pull(); setS('Connected. Use this same sync key on your other device.'); }
-    catch { setS('Saved, but could not connect. Check the sync key and server.'); }
+    catch (e) { setS(String(e.message).includes('503') ? 'Saved, but Redis storage is unavailable. Reconnect the database in Vercel.' : 'Saved, but could not connect. Check the sync key and server.'); }
   };
   if (!unlocked) return (<>
     <p className="by">Enter your pass key to change the device name or the sync key.</p>

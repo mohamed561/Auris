@@ -1835,6 +1835,48 @@ input:not([type=range]) {
   box-shadow: 0 2px 14px color-mix(in srgb, var(--cover-accent, #f4f4f6) 55%, transparent);
 }
 
+.player-sync {
+  width: min(100%, 490px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 8px auto 0;
+}
+
+.sync-latest {
+  min-height: 38px;
+  border: 1px solid color-mix(in srgb, var(--cover-accent, var(--accent-strong)) 42%, var(--line));
+  border-radius: 999px;
+  padding: 0 15px;
+  background: color-mix(in srgb, var(--cover-accent, var(--accent-strong)) 11%, var(--surface));
+  color: var(--cover-accent, var(--accent-strong));
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 160ms ease, background 160ms ease, opacity 160ms ease;
+}
+
+.sync-latest:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cover-accent, var(--accent-strong)) 18%, var(--surface));
+}
+
+.sync-latest:active:not(:disabled) {
+  transform: scale(.97);
+}
+
+.sync-latest:disabled {
+  cursor: progress;
+  opacity: .65;
+}
+
+.player-sync > small {
+  max-width: 100%;
+  color: var(--mu);
+  font-size: 10px;
+  text-align: center;
+}
+
 .ctl {
   width: min(100%, 490px);
   display: flex;

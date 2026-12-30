@@ -10,7 +10,9 @@ let client;
 async function db() {
   if (client?.isReady) return client;
   try { await client?.disconnect(); } catch {}
-  const c = createClient({ url: process.env.REDIS_URL, disableOfflineQueue: true, socket: { connectTimeout: 3000, reconnectStrategy: false } });
+  const redisUrl = process.env.SYNC_DATA_REDIS_URL || process.env.REDIS_URL;
+  if (!redisUrl) throw new Error('Redis is not configured');
+  const c = createClient({ url: redisUrl, disableOfflineQueue: true, socket: { connectTimeout: 3000, reconnectStrategy: false } });
   c.on('error', () => {});
   await c.connect();
   client = c;
