@@ -127,7 +127,12 @@ export default function App() {
     try {
       const items = (await pickFiles()).sort((x, y) => x.file.name.localeCompare(y.file.name, undefined, { numeric: true }));
       if (items.length > 1) setOrder(items); else await finishAdd(items);
-    } catch (e) { if (!cancelled(e)) setMsg('Could not read that file.'); }
+    } catch (e) {
+      if (!cancelled(e)) {
+        console.error('Audiobook selection failed:', e);
+        setMsg(`Could not read that file${e?.message ? `: ${e.message}` : '.'}`);
+      }
+    }
   }
   async function createBook(items, fps, id, m, title) {
     const rm = (await pullAll().catch(() => ({ meta: {} }))).meta[id];

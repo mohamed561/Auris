@@ -52,12 +52,21 @@ export async function searchBooks(q) {
 // Files are never uploaded. Desktop Chrome/Edge can remember them; phones re-pick them.
 export async function pickFiles() {
   if ('showOpenFilePicker' in window) {
-    const hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'Audiobooks', accept: { 'audio/*': ['.mp3', '.m4b', '.m4a', '.mp4', '.aac', '.ogg', '.oga', '.opus', '.flac', '.wav', '.weba', '.webm', '.aif', '.aiff'] } }] });
-    return Promise.all(hs.map(async (handle) => ({ file: await handle.getFile(), handle })));
+    try {
+      // Don't constrain the picker to a fixed extension list. Audio containers
+      // and codecs vary widely, including files with uncommon extensions.
+      const hs = await window.showOpenFilePicker({ multiple: true });
+      return await Promise.all(hs.map(async (handle) => ({ file: await handle.getFile(), handle })));
+    } catch (e) {
+      // Some browsers or embedded app contexts expose the picker but block
+      // reading its handles. Fall through to the standard input picker there.
+      if (e?.name === 'AbortError') throw e;
+    }
   }
   return new Promise((res, rej) => {
     const i = document.createElement('input');
-    i.type = 'file'; i.multiple = true; i.accept = 'audio/*,.m4b,.m4a,.mp4,.oga,.opus,.aif,.aiff';
+    // Leave the picker unrestricted for the same reason as the desktop picker.
+    i.type = 'file'; i.multiple = true;
     i.onchange = () => (i.files.length ? res([...i.files].map((file) => ({ file }))) : rej(new Error('none')));
     i.click();
   });
