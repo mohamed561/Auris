@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { getAll, getBook, putBook, getHandle, putHandle, device, fmt, mime, cleanName, hashText, fingerprint, readMeta, searchBooks, pickFiles, openHandle, copyLocal, readLocal, wantCopy, removeBook, removeLocal, pull, pullAll, pushMeta, push, toItem } from './lib.js';
+import SpaceArt from './SpaceArt.jsx';
 
 const useCover = (b) => {
   const u = useMemo(() => (b.cover instanceof Blob ? URL.createObjectURL(b.cover) : ''), [b.cover]);
@@ -7,6 +8,7 @@ const useCover = (b) => {
 };
 const cleanCh = (a) => (Array.isArray(a) ? a : []).map((c) => ({ title: String(c?.title ?? ''), start: Number(c?.start) || 0 }));
 const cancelled = (e) => e?.name === 'AbortError' || e?.message === 'none';
+const WAVEFORM = Array.from({ length: 72 }, (_, i) => Math.round(20 + 80 * (0.5 + 0.5 * Math.sin(i * 0.83) * Math.sin(i * 0.17))));
 
 export default function App() {
   const [books, setBooks] = useState([]);
@@ -19,22 +21,22 @@ export default function App() {
   const [auto, setAuto] = useState(false);
   const [full, setFull] = useState(true);
   const [profile, setProfile] = useState(false), [remote, setRemote] = useState([]), [q, setQ] = useState('');
+  const [screen, setScreen] = useState('home');
+  const [libraryFilter, setLibraryFilter] = useState('all');
+  const [sortOpen, setSortOpen] = useState(false);
+  const sortMenuRef = useRef(null);
   const [sort, setSort] = useState(localStorage.getItem('sort') || 'played');
   const [hidden, setHidden] = useState(JSON.parse(localStorage.getItem('hidden') || '[]'));
+  const [libraryReady, setLibraryReady] = useState(false);
+  const widgetQueue = useRef([]);
   const SORTS = { played: 'Last played', added: 'Date added', az: 'A to Z' };
-  const nextSort = () => { const k = Object.keys(SORTS), n = k[(k.indexOf(sort) + 1) % k.length]; setSort(n); localStorage.setItem('sort', n); };
+  const chooseSort = (value) => { setSort(value); localStorage.setItem('sort', value); setSortOpen(false); };
   const hide = (id) => { const h = [...hidden, id]; setHidden(h); localStorage.setItem('hidden', JSON.stringify(h)); setMenu(null); };
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'light');
-  const toggleTheme = () => {
-    const t = theme === 'dark' ? 'light' : 'dark';
-    setTheme(t); document.documentElement.dataset.theme = t; localStorage.setItem('theme', t);
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'dark' ? '#2C2C2C' : '#DCDBD5');
-  };
   const [naming, setNaming] = useState(null);
   const [inst, setInst] = useState(null);
   useEffect(() => { const h = (e) => { e.preventDefault(); setInst(e); }; addEventListener('beforeinstallprompt', h); return () => removeEventListener('beforeinstallprompt', h); }, []);
 
-  const refresh = async () => setBooks((await getAll()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || b.addedAt - a.addedAt));
+  const refresh = async () => { setBooks((await getAll()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || b.addedAt - a.addedAt)); setLibraryReady(true); };
   const flush = async () => {
     for (const b of await getAll()) if (b.dirty) push(toItem(b)).then(async () => putBook({ ...(await getBook(b.id)), dirty: false })).catch(() => {});
   };
@@ -64,6 +66,15 @@ export default function App() {
     return () => { removeEventListener('online', flush); document.removeEventListener('visibilitychange', vis); };
   }, []);
 
+  useEffect(() => {
+    if (!sortOpen) return;
+    const close = (event) => { if (!sortMenuRef.current?.contains(event.target)) setSortOpen(false); };
+    const key = (event) => { if (event.key === 'Escape') setSortOpen(false); };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', key); };
+  }, [sortOpen]);
+
   async function saveProgress(id, p, keepalive) {
     const cur0 = await getBook(id);
     if (!cur0) return;
@@ -73,13 +84,13 @@ export default function App() {
     try { await push(toItem(nb), keepalive); await putBook({ ...nb, dirty: false }); } catch {}
   }
   // Opening a book last played on another device jumps there automatically (the player starts 10 seconds earlier).
-  async function start(b, files) {
+  async function start(b, files, widgetAction = '') {
     const remote = (await pull().catch(() => ({})))[b.id];
     if (remote && remote.device !== device() && remote.updatedAt > (b.updatedAt || 0)) {
       b = { ...b, part: remote.part || 0, position: remote.position, finished: remote.finished, updatedAt: remote.updatedAt };
       await putBook(b);
     }
-    setCur({ book: b, files, n: Date.now() });
+    setCur({ book: b, files, n: Date.now(), widgetAction });
     setFull(true);
   }
   async function resolve(b, items) {
@@ -105,7 +116,7 @@ export default function App() {
       setMsg('');
     } catch { setMsg('Could not save a copy on this device. You may need to pick the file again next time.'); }
   }
-  async function open(b, force) {
+  async function open(b, force, widgetAction = '') {
     if (!force && cur?.book.id === b.id) return setFull(true);
     try {
       let files = [];
@@ -120,9 +131,32 @@ export default function App() {
         if (!files) return setMsg(`Select all ${b.parts.length} file(s) of "${b.title}".`);
         await keepCopies(b, files);
       }
-      await start(b, files);
+      await start(b, files, widgetAction);
     } catch (e) { if (!cancelled(e)) setMsg('Could not open the file.'); }
   }
+  useEffect(() => {
+    const handle = (action) => {
+      if (action === 'open') { setProfile(false); setFull(true); return; }
+      if (!libraryReady) { widgetQueue.current.push(action); return; }
+      if (cur) {
+        window.dispatchEvent(new CustomEvent('auris-widget-player-action', { detail: action }));
+        return;
+      }
+      const id = window.AurisWidget?.lastBookId?.();
+      const book = books.find((b) => b.id === id);
+      if (book) open(book, false, action);
+      else setMsg('Open an audiobook once before using the widget controls.');
+    };
+    window.AurisNativeWidgetCommand = handle;
+    const pending = window.AurisPendingWidgetActions || [];
+    window.AurisPendingWidgetActions = [];
+    pending.forEach(handle);
+    if (libraryReady && widgetQueue.current.length) {
+      const queued = widgetQueue.current.splice(0);
+      queued.forEach(handle);
+    }
+    return () => { if (window.AurisNativeWidgetCommand === handle) delete window.AurisNativeWidgetCommand; };
+  }, [books, cur, libraryReady]);
   async function add() {
     try {
       const items = (await pickFiles()).sort((x, y) => x.file.name.localeCompare(y.file.name, undefined, { numeric: true }));
@@ -165,24 +199,49 @@ export default function App() {
 
   const cmp = { played: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || b.addedAt - a.addedAt, added: (a, b) => (b.addedAt || 0) - (a.addedAt || 0), az: (a, b) => String(a.title).localeCompare(String(b.title)) }[sort];
   const match = (b) => `${b.title} ${b.author || ''}`.toLowerCase().includes(q.toLowerCase());
-  const active = books.filter((b) => !b.finished && match(b)).sort(cmp);
+  const matching = books.filter(match);
+  const inProgress = matching.filter((b) => !b.finished && ((b.updatedAt || 0) > 0 || (b.position || 0) > 0));
+  const notStarted = matching.filter((b) => !b.finished && !(b.updatedAt || b.position));
+  const finished = matching.filter((b) => b.finished);
+  const filterRows = [
+    { id: 'all', label: 'All', count: matching.length },
+    { id: 'in-progress', label: 'In progress', count: inProgress.length },
+    { id: 'not-started', label: 'Not started', count: notStarted.length },
+    { id: 'finished', label: 'Finished', count: finished.length },
+  ];
+  const visibleBooks = [...({ all: matching, 'in-progress': inProgress, 'not-started': notStarted, finished })[libraryFilter]].sort(cmp);
   const ghosts = remote.filter((r) => !hidden.includes(r.id) && !books.some((b) => b.id === r.id) && match(r));
+  const visibleGhosts = libraryFilter === 'all' ? ghosts : [];
+  const hasListeningHistory = books.some((b) => (b.updatedAt || 0) > 0);
+  const recentLocal = [...books].sort((a, b) => Math.max(b.updatedAt || 0, b.addedAt || 0) - Math.max(a.updatedAt || 0, a.addedAt || 0));
+  const recentBooks = [...recentLocal, ...ghosts].slice(0, 8);
+  const topbar = <header className="app-header"><h1 className="word"><span className="brand-spark">✦</span>AURIS</h1><button className="header-action add-top" onClick={add} aria-label="Add audiobook"><span aria-hidden="true">＋</span><b>Add</b></button>{inst && <button className="header-action install-action" onClick={() => { inst.prompt(); setInst(null); }}>Install</button>}<button className="profile-toggle" onClick={() => setProfile(true)} aria-label={device() || 'Open profile'}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7 19c.8-3 2.5-4.5 5-4.5s4.2 1.5 5 4.5M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg></button></header>;
   return (
     <div className="app">
       {cur && <Player key={cur.book.id + '-' + cur.n} {...cur} mini={!full} onSave={(p, k) => saveProgress(cur.book.id, p, k)} onBack={() => { setFull(false); refresh(); }} onExpand={() => setFull(true)} onClose={() => { setCur(null); refresh(); }} />}
       {(!cur || !full) && (
-        <main className="lib">
-          <header><h1 className="word">AURIS</h1>{inst && <button className="txtbtn" onClick={() => { inst.prompt(); setInst(null); }}>Install</button>}<button className="txtbtn" onClick={toggleTheme}>{theme === 'dark' ? 'Light' : 'Dark'}</button><button className="txtbtn" onClick={() => setProfile(true)}>{device() || 'Profile'}</button></header>
-          <h2 className="hl"><span>Your</span> <b>Library</b></h2>
-          {msg && <p className="note" onClick={() => setMsg('')}>{msg}</p>}
-          {!books.length && !ghosts.length && <p className="empty">Your library is empty. Add an audiobook from this device. Select several files to add a book with multiple parts. Files are never uploaded.</p>}
-          <div className="bar2"><input className="search" placeholder="Search" aria-label="Search library" value={q} onChange={(e) => setQ(e.target.value)} /><button className="txtbtn" onClick={nextSort}>{SORTS[sort]}</button></div>
-          <div className={cur ? 'grid lifted' : 'grid'}>
-            {active.map((b) => <Card key={b.id} b={b} onOpen={() => open(b)} onMenu={setMenu} />)}
-            {ghosts.map((b) => <Card key={b.id} b={b} onOpen={() => { setMsg(`Select the file(s) for "${b.title}" to link it on this device.`); add(); }} onMenu={setMenu} />)}
-          </div>
-          <button className={cur ? 'addbtn lifted' : 'addbtn'} onClick={add}>Add audiobook</button>
-        </main>
+        <>
+          {screen === 'home' ? (
+            <main className="home-screen app-screen">
+              {topbar}
+              {msg && <p className="note" onClick={() => setMsg('')}>{msg}</p>}
+              {!!recentBooks.length ? <>
+                <div className="section-heading shelf-heading"><h2>{hasListeningHistory ? 'Recently listened' : 'Recently added'}</h2><button onClick={() => setScreen('library')}>See all <span aria-hidden="true">›</span></button></div>
+                <div className="home-shelf">{recentBooks.map((b) => <Card key={b.id} b={b} onOpen={() => { if (b.remote) { setMsg(`Select the file(s) for "${b.title}" to link it on this device.`); add(); } else open(b); }} onMenu={setMenu} />)}</div>
+              </> : <section className="home-empty"><SpaceArt scene="astronaut" /><div><span className="eyebrow">YOUR LIBRARY</span><h2>No audiobooks yet</h2><p>Add an audiobook from this device to get started.</p><button className="empty-add" onClick={add}><span aria-hidden="true">＋</span>Add audiobook</button></div></section>}
+            </main>
+          ) : (
+            <main className="lib app-screen">
+              {topbar}
+              {msg && <p className="note" onClick={() => setMsg('')}>{msg}</p>}
+              <div className="page-heading"><h2>Your Collection</h2><p>{books.length + ghosts.length} {books.length + ghosts.length === 1 ? 'audiobook' : 'audiobooks'}</p></div>
+              <div className="bar2"><label className="search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input className="search" placeholder="Search titles or authors" aria-label="Search library" value={q} onChange={(e) => setQ(e.target.value)} /></label><div className="sort-wrap" ref={sortMenuRef}><button className={`sort-icon${sortOpen ? ' open' : ''}`} onClick={() => setSortOpen((v) => !v)} aria-label="Sort and group audiobooks" aria-expanded={sortOpen}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>{sortOpen && <div className="sort-menu" role="dialog" aria-label="Sort and group audiobooks"><section><h3>Sort by</h3>{Object.entries(SORTS).map(([id, label]) => <button key={id} className="sort-option" aria-pressed={sort === id} onClick={() => chooseSort(id)}>{label}{sort === id && <span aria-hidden="true">✓</span>}</button>)}</section><section><h3>Group by</h3>{filterRows.map((f) => <button key={f.id} className="sort-option" aria-pressed={libraryFilter === f.id} onClick={() => { setLibraryFilter(f.id); setSortOpen(false); }}>{f.label}<small>{f.count}</small>{libraryFilter === f.id && <span aria-hidden="true">✓</span>}</button>)}</section></div>}</div></div>
+              {!books.length && !ghosts.length ? <section className="empty-state library-empty"><SpaceArt scene="astronaut" /><div className="empty-copy"><span className="eyebrow">YOUR COLLECTION</span><h3>No audiobooks yet</h3><p>Add an audiobook from this device. Choose several files to make one title with multiple parts.</p><button className="empty-add" onClick={add}><span aria-hidden="true">＋</span>Choose audiobook files</button></div></section> : !visibleBooks.length && !visibleGhosts.length ? <div className="quiet-empty"><span aria-hidden="true">✦</span><div><b>{q ? 'No audiobooks found.' : `No ${filterRows.find((f) => f.id === libraryFilter)?.label.toLowerCase()} audiobooks yet.`}</b><small>{q ? 'Try a different title or author.' : 'Choose another group to see more.'}</small></div>{(q || libraryFilter !== 'all') && <button className="ghost" onClick={() => { setQ(''); setLibraryFilter('all'); }}>Show all</button>}</div> : null}
+              <div className="grid">{visibleBooks.map((b) => <Card key={b.id} b={b} onOpen={() => open(b)} onMenu={setMenu} />)}{visibleGhosts.map((b) => <Card key={b.id} b={b} onOpen={() => { setMsg(`Select the file(s) for "${b.title}" to link it on this device.`); add(); }} onMenu={setMenu} />)}</div>
+            </main>
+          )}
+          <BottomNav active={profile ? 'profile' : screen} onHome={() => { setProfile(false); setScreen('home'); }} onLibrary={() => { setProfile(false); setScreen('library'); }} onProfile={() => setProfile(true)} />
+        </>
       )}
       {menu && (
         <div className="modal" onClick={() => setMenu(null)}><div className="sheet" onClick={(e) => e.stopPropagation()}>
@@ -210,71 +269,46 @@ export default function App() {
   );
 }
 
-const blobPath = (R, a, n) => {
-  const pts = [];
-  for (let i = 0; i < 120; i++) { const th = (i / 120) * 2 * Math.PI, r = R * (1 + a * Math.cos(n * th)); pts.push(`${(r * Math.sin(th)).toFixed(1)},${(-r * Math.cos(th)).toFixed(1)}`); }
-  return 'M' + pts.join('L') + 'Z';
-};
-const SHAPE = blobPath(78, 0.05, 9), ORBIT = blobPath(92, 0.05, 9);
-
-// Scalloped cover. With p (0 to 1) a dot travels along an outline to show progress.
-function Scallop({ id, src, letter, p, tight, onSeek }) {
-  const ref = useRef(), svg = useRef(), drag = useRef(false);
-  const [pt, setPt] = useState([0, -92]);
-  const q = p == null ? 0 : Math.min(1, Math.max(0, p || 0));
-  useEffect(() => {
-    if (p == null || !ref.current) return;
-    const el = ref.current, s = el.getPointAtLength(el.getTotalLength() * q);
-    setPt([s.x, s.y]);
-  }, [q]);
-  // Angle around the cover, starting at the top and going clockwise, becomes the position in the book.
-  const at = (e, start) => {
-    const r = svg.current.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
-    if (start && Math.hypot(dx, dy) < r.width * 0.41) return false;
-    let a = Math.atan2(dx, -dy);
-    if (a < 0) a += 2 * Math.PI;
-    onSeek(a / (2 * Math.PI));
-    return true;
-  };
-  const seekProps = onSeek ? {
-    role: 'slider', 'aria-label': 'Seek', 'aria-valuenow': Math.round(q * 100), style: { touchAction: 'none', cursor: 'pointer' },
-    onPointerDown: (e) => { if (at(e, true)) { drag.current = true; e.currentTarget.setPointerCapture(e.pointerId); } },
-    onPointerMove: (e) => { if (drag.current) at(e); },
-    onPointerUp: () => { drag.current = false; }, onPointerCancel: () => { drag.current = false; },
-  } : { 'aria-hidden': 'true' };
-  return (
-    <svg ref={svg} viewBox={tight ? '-84 -84 168 168' : '-100 -100 200 200'} className="blob" {...seekProps}>
-      <defs><clipPath id={id}><path d={SHAPE} /></clipPath></defs>
-      <path d={SHAPE} className="bfill" />
-      {src ? <image href={src} x="-78" y="-78" width="156" height="156" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id})`} /> : <text y="20">{letter}</text>}
-      {p != null && <>
-        <path ref={ref} d={ORBIT} className="track" />
-        <path d={ORBIT} pathLength="1" strokeDasharray={`${q} 2`} className="prog" />
-        <circle cx={pt[0]} cy={pt[1]} r="4.5" className="dot" />
-      </>}
-    </svg>
-  );
+function BookArtwork({ src, title, author, tight }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  const fallback = !src || failed;
+  return <div className={`book-cover${tight ? ' tight' : ''}${fallback ? ' fallback' : ''}`}>
+    <img src={fallback ? '/art/nebula-orbit.webp' : src} alt={fallback ? '' : `${title || 'Audiobook'} cover`} onError={(e) => { if (fallback) e.currentTarget.style.display = 'none'; else setFailed(true); }} />
+    {fallback && !tight && <div className="cover-fallback-copy"><span>AURIS · AUDIOBOOK</span><b>{title || 'Your next story'}</b>{author && <small>{author}</small>}</div>}
+  </div>;
 }
-
 function Card({ b, onOpen, onMenu }) {
   const c = useCover(b), timer = useRef(0), fired = useRef(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+  useEffect(() => setCoverFailed(false), [c]);
   const n = b.parts?.length || 1;
   const stop = () => clearTimeout(timer.current);
   const info = b.remote ? 'On another device' : b.finished ? 'Finished' : !b.updatedAt ? (n > 1 ? `${n} parts` : 'New') : n > 1 ? `Part ${(b.part || 0) + 1} of ${n}` : `${fmt((b.duration || 0) - b.position)} left`;
   return (
     <div className={b.remote ? 'card ghost' : 'card'} onPointerDown={() => { fired.current = false; timer.current = setTimeout(() => { fired.current = true; onMenu(b); }, 550); }} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
       onContextMenu={(e) => { e.preventDefault(); fired.current = true; onMenu(b); }} onClick={() => { if (!fired.current) onOpen(); }}>
-      <Scallop id={'c' + b.id.slice(0, 10)} src={c} letter={(b.title || '?')[0]} tight />
+      <div className="cover-frame">{c && !coverFailed ? <img src={c} alt="" onError={() => setCoverFailed(true)} /> : <div className="cover-fallback"><span>✦</span><b>{(b.title || '?')[0]}</b><i>AURIS AUDIOBOOK</i></div>}<span className="cover-state">{b.finished ? 'Finished' : b.remote ? 'Synced' : ''}</span></div>
       <button className="dots" aria-label={`Options for ${b.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onMenu(b); }}><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg></button>
       <b>{b.title}</b><small>{b.author || info}</small>{b.author && <small>{info}</small>}
     </div>
   );
 }
 
-function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
+function BottomNav({ active, onHome, onLibrary, onProfile }) {
+  const items = [
+    { id: 'home', label: 'Home', onClick: onHome, icon: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9M9 20v-6h6v6"/></> },
+    { id: 'library', label: 'Library', onClick: onLibrary, icon: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20"/><path d="M8 7h8M8 10h7"/></> },
+    { id: 'profile', label: 'Profile', onClick: onProfile, icon: <><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></> },
+  ];
+  return <nav className="bottom-nav" aria-label="Main navigation">{items.map((item) => <button key={item.id} className={active === item.id ? 'nav-item active' : 'nav-item'} aria-current={active === item.id ? 'page' : undefined} onClick={item.onClick}><svg viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg><span>{item.label}</span></button>)}</nav>;
+}
+
+function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand, onClose }) {
   const a = useRef(), urlRef = useRef(''), partRef = useRef(0), startAt = useRef(0), started = useRef(false);
   const cover = useCover(book);
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [playing, setPlaying] = useState(false), [rate, setRate] = useState(1), [badge, setBadge] = useState(''), [part, setPart] = useState(0);
+  const [progressScope, setProgressScope] = useState('title');
   const tap = useRef({ n: 0, dir: 0, timer: 0 });
   const [sheet, setSheet] = useState(null), [sleep, setSleep] = useState(null), [boosted, setBoosted] = useState(false);
   const [chs, setChs] = useState(cleanCh(book.chapters)), [marks, setMarks] = useState(book.marks || []), [note, setNote] = useState('');
@@ -285,7 +319,14 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
   const leaveFs = () => { setFs(false); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); };
   useEffect(() => { const f = () => { if (!document.fullscreenElement) setFs(false); }; document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); }, []);
   const sec = (c) => (c.start > dur * 2 ? c.start / 1000 : c.start);
-  const chap = files.length === 1 && chs.length ? chs.filter((c) => sec(c) <= t + 0.5).pop() : null;
+  const chapterRows = files.length === 1 ? cleanCh(chs).sort((a, b) => sec(a) - sec(b)) : [];
+  let chapterIndex = -1;
+  chapterRows.forEach((c, i) => { if (sec(c) <= t + 0.5) chapterIndex = i; });
+  const chap = chapterIndex >= 0 ? chapterRows[chapterIndex] : null;
+  const chapterEnd = chap ? (chapterRows[chapterIndex + 1] ? sec(chapterRows[chapterIndex + 1]) : dur) : 0;
+  const progressStart = progressScope === 'chapter' && chap ? sec(chap) : 0;
+  const progressDuration = progressScope === 'chapter' && chap ? Math.max(1, chapterEnd - progressStart) : Math.max(1, dur);
+  const progressPosition = Math.min(progressDuration, Math.max(0, t - progressStart));
   const patchBook = async (p) => { const c = await getBook(book.id); if (c) await putBook({ ...c, ...p }); };
   const addMark = async () => { const m = [...marks, { id: Date.now(), part: partRef.current, t: a.current.currentTime, note: note.trim(), at: Date.now() }]; setMarks(m); setNote(''); await patchBook({ marks: m }); };
   const delMark = async (id) => { const m = marks.filter((x) => x.id !== id); setMarks(m); await patchBook({ marks: m }); };
@@ -300,7 +341,7 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
     ac.current.resume(); gain.current.gain.value = boosted ? 1 : 1.25; setBoosted(!boosted);
   };
   useEffect(() => {
-    if (!sleep || sleep.end === 'part') return;
+    if (!sleep || sleep.end === 'part' || sleep.end === 'chapter') return;
     const iv = setInterval(() => { const el = a.current, left = sleep.end - Date.now(); if (left <= 0) { el.pause(); el.volume = 1; setSleep(null); } else if (left < 5000) el.volume = Math.max(0, left / 5000); }, 250);
     return () => clearInterval(iv);
   }, [sleep]);
@@ -331,6 +372,17 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
     setBadge(`${dir > 0 ? '+' : '-'}${k.n * 10}s`);
     k.timer = setTimeout(() => { k.timer = 0; setBadge(''); }, 700);
   };
+  useEffect(() => {
+    const handle = (e) => {
+      const action = e.detail;
+      if (action === 'play') a.current?.play().catch(() => {});
+      else if (action === 'pause') a.current?.pause();
+      else if (action === 'back') skip(-1);
+      else if (action === 'forward') skip(1);
+    };
+    window.addEventListener('auris-widget-player-action', handle);
+    return () => window.removeEventListener('auris-widget-player-action', handle);
+  }, []);
   const ended = () => {
     const i = partRef.current;
     if (sleepRef.current?.end === 'part') { setSleep(null); onSave({ part: Math.min(i + 1, files.length - 1), position: 0, finished: i >= files.length - 1 }); if (i < files.length - 1) load(i + 1, 0, false); return; }
@@ -341,8 +393,14 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
   useEffect(() => {
     const el = a.current;
     const fresh = !book.finished;
-    load(fresh ? Math.min(book.part || 0, files.length - 1) : 0, fresh ? Math.max(0, (book.position || 0) - 10) : 0);
-    const onMeta = () => { setDur(el.duration); if (startAt.current) el.currentTime = Math.min(startAt.current, el.duration - 1); startAt.current = 0; setT(el.currentTime); };
+    load(fresh ? Math.min(book.part || 0, files.length - 1) : 0, fresh ? Math.max(0, (book.position || 0) - 10) : 0, widgetAction === 'play');
+    const onMeta = () => {
+      setDur(el.duration);
+      if (startAt.current) el.currentTime = Math.min(startAt.current, el.duration - 1);
+      if (widgetAction === 'back') el.currentTime = Math.max(0, el.currentTime - 10);
+      if (widgetAction === 'forward') el.currentTime = Math.min(el.duration, el.currentTime + 10);
+      startAt.current = 0; setT(el.currentTime);
+    };
     el.addEventListener('loadedmetadata', onMeta);
     const hide = () => document.visibilityState !== 'visible' && save(true);
     const iv = setInterval(() => !el.paused && save(false), 30000);
@@ -357,9 +415,16 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
   }, []);
 
   useEffect(() => {
+    window.AurisWidget?.publish?.(JSON.stringify({
+      id: book.id, title: book.title, author: book.author || '', playing,
+      position: Math.floor(t), duration: Math.floor(dur),
+    }));
+  }, [book.id, book.title, book.author, playing, Math.floor(t / 5), dur]);
+
+  useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
-    ms.metadata = new MediaMetadata({ title: book.title, artist: book.author, artwork: [{ src: cover || '/icon-512.png', sizes: '512x512' }] });
+    ms.metadata = new MediaMetadata({ title: book.title, artist: book.author, artwork: [{ src: cover || '/art/auris-app-icon-512.png', sizes: '512x512' }] });
     // Taskbar, lock screen and keyboard media keys: previous and next skip 10 seconds back and forward.
     const h = { play: () => a.current.play(), pause: () => a.current.pause(), previoustrack: () => skip(-1), nexttrack: () => skip(1), seekbackward: () => skip(-1), seekforward: () => skip(1), seekto: (d) => seek(d.seekTime) };
     for (const [k, fn] of Object.entries(h)) { try { ms.setActionHandler(k, fn); } catch {} }
@@ -377,26 +442,31 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
   const speeds = [1, 1.25, 1.5, 1.75, 2, 0.75];
   return (
     <>
-      <audio ref={a} onTimeUpdate={(e) => setT(e.target.currentTime)} onPlay={() => { started.current = true; setPlaying(true); }} onPause={() => { setPlaying(false); save(false); }} onEnded={ended} onError={(e) => e.target.error?.code === 4 && alert('This browser cannot play that file format. Convert it to mp3 or m4b and add it again.')} />
+      <audio ref={a} onTimeUpdate={(e) => { const time = e.target.currentTime; setT(time); if (sleepRef.current?.end === 'chapter' && sleepRef.current.at > 0 && time >= sleepRef.current.at - 0.2) { e.target.pause(); e.target.volume = 1; setSleep(null); } }} onPlay={() => { started.current = true; setPlaying(true); }} onPause={() => { setPlaying(false); save(false); }} onEnded={ended} onError={(e) => e.target.error?.code === 4 && alert('This browser cannot play that file format. Convert it to mp3 or m4b and add it again.')} />
       {mini ? (
         <div className="mini" onClick={onExpand} role="button" aria-label="Open player">
           <span className="mbar"><span style={{ width: (dur ? (t / dur) * 100 : 0) + '%' }} /></span>
-          <Scallop id="mini" src={cover} letter={(book.title || '?')[0]} tight />
+          <BookArtwork src={cover} title={book.title} author={book.author} tight />
           <span className="mt"><b>{book.title}</b><small>{book.author}</small></span>
           <button className="mbtn main" aria-label={playing ? 'Pause' : 'Play'} onClick={(e) => { e.stopPropagation(); toggle(); }}>{playing ? <svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg> : <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}</button>
-          <button className="mbtn" aria-label="Close player" onClick={(e) => { e.stopPropagation(); onClose(); }}><svg className="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+          <button className="mbtn" aria-label="Close player" onClick={(e) => { e.stopPropagation(); window.AurisWidget?.publish?.(JSON.stringify({ id: book.id, title: book.title, author: book.author || '', playing: false, position: Math.floor(t), duration: Math.floor(dur) })); onClose(); }}><svg className="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
         </div>
       ) : (
     <section className="player">
-      <div className="top">
+      <div className="top player-top">
         <button className="circ" onClick={onBack} aria-label="Back to library"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
-        <span>Now listening</span>
-        <button className="circ" aria-label="Playback speed" onClick={() => { const r = speeds[speeds.indexOf(rate) + 1] || 1; setRate(r); a.current.playbackRate = r; }}>{rate}x</button>
+        <span className="player-top-label"><i />NOW LISTENING</span>
       </div>
-      <p className="clock"><b>{fmt(t)}</b> | {fmt(dur)}</p>
-      <div className="art"><Scallop id="pl" src={cover} letter={(book.title || '?')[0]} p={dur ? t / dur : 0} onSeek={(f) => dur && seek(f * dur)} />{badge && <span className="badge">{badge}</span>}</div>
+      <div className="art"><BookArtwork src={cover} title={book.title} author={book.author} />{badge && <span className="badge">{badge}</span>}</div>
       <h2 className="bt">{book.title}</h2><p className="by">{book.author}</p>
       {chap && <p className="by chap">{chap.title}</p>}
+      <div className="player-progress">
+        <div className="player-times"><button className="progress-mode" disabled={!chap} onClick={() => setProgressScope(progressScope === 'title' ? 'chapter' : 'title')}>{progressScope === 'chapter' && chap ? 'Chapter' : files.length > 1 ? 'Part' : 'Title'}</button><span>{fmt(progressPosition)} / {fmt(progressDuration)}</span><span>{`−${fmt(Math.max(0, progressDuration - progressPosition))}`}</span></div>
+        <div className="wave-seek">
+          <div className="wave-bars" aria-hidden="true">{WAVEFORM.map((height, i) => <i key={i} className={i / WAVEFORM.length <= progressPosition / progressDuration ? 'heard' : ''} style={{ height: `${height}%` }} />)}</div>
+          <input className="wave-range" type="range" min="0" max={progressDuration} step="1" value={progressPosition} aria-label="Seek audiobook" onChange={(e) => seek(progressStart + Number(e.target.value))} />
+        </div>
+      </div>
       {files.length > 1 && (
         <div className="partnav">
           <button className="ghost" disabled={part === 0} onClick={() => load(part - 1, 0, playing)}>Previous part</button>
@@ -405,12 +475,13 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
         </div>
       )}
       <div className="ctl">
+        <button className={sleep ? 'ctl-icon on' : 'ctl-icon'} aria-label={sleep ? 'Sleep timer set' : 'Sleep timer'} aria-pressed={!!sleep} onClick={() => setSheet('sleep')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8 7.5 5.5M19 8l-2.5-2.5M8 19h8M9.5 21h5"/><circle cx="12" cy="13" r="6"/><path d="M12 10v3l2 1.5"/></svg></button>
         <button className="sk" aria-label="Back 10 seconds" onClick={() => skip(-1)}><svg viewBox="0 0 24 24"><path d="M17 5v14L6 12z" /></svg><small>10</small></button>
         <button className="play" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{playing ? <svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg> : <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}</button>
         <button className="sk" aria-label="Forward 10 seconds" onClick={() => skip(1)}><svg viewBox="0 0 24 24"><path d="M7 5v14l11-7z" /></svg><small>10</small></button>
+        <button className="ctl-icon speed-control" aria-label={`Playback speed ${rate} times`} onClick={() => { const r = speeds[speeds.indexOf(rate) + 1] || 1; setRate(r); a.current.playbackRate = r; }}>{rate}x</button>
       </div>
       <div className="tools">
-        <button className={sleep ? 'tool on' : 'tool'} onClick={() => setSheet('sleep')}>Sleep</button>
         {files.length === 1 && chs.length > 0 && <button className="tool" onClick={() => setSheet('chapters')}>Chapters</button>}
         <button className="tool" onClick={() => setSheet('marks')}>Bookmarks</button>
         <button className={boosted ? 'tool on' : 'tool'} aria-pressed={boosted} onClick={boost}>Boost</button>
@@ -419,13 +490,15 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
       {fs && (
         <div className="fs">
           <button className="circ fsx" onClick={leaveFs} aria-label="Exit full screen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
-          <div className="fsart"><Scallop id="fs" src={cover} letter={(book.title || '?')[0]} p={dur ? t / dur : 0} onSeek={(f) => dur && seek(f * dur)} />{badge && <span className="badge">{badge}</span>}</div>
+          <div className="fsart"><BookArtwork src={cover} title={book.title} author={book.author} />{badge && <span className="badge">{badge}</span>}</div>
           <p className="fstime"><b>{fmt(t)}</b> | {fmt(dur)}</p>
           <h2 className="bt">{book.title}</h2>
           <div className="ctl">
+            <button className={sleep ? 'ctl-icon on' : 'ctl-icon'} aria-label={sleep ? 'Sleep timer set' : 'Sleep timer'} aria-pressed={!!sleep} onClick={() => setSheet('sleep')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8 7.5 5.5M19 8l-2.5-2.5M8 19h8M9.5 21h5"/><circle cx="12" cy="13" r="6"/><path d="M12 10v3l2 1.5"/></svg></button>
             <button className="sk" aria-label="Back 10 seconds" onClick={() => skip(-1)}><svg viewBox="0 0 24 24"><path d="M17 5v14L6 12z" /></svg><small>10</small></button>
             <button className="play" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{playing ? <svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg> : <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}</button>
             <button className="sk" aria-label="Forward 10 seconds" onClick={() => skip(1)}><svg viewBox="0 0 24 24"><path d="M7 5v14l11-7z" /></svg><small>10</small></button>
+            <button className="ctl-icon speed-control" aria-label={`Playback speed ${rate} times`} onClick={() => { const r = speeds[speeds.indexOf(rate) + 1] || 1; setRate(r); a.current.playbackRate = r; }}>{rate}x</button>
           </div>
         </div>
       )}
@@ -434,7 +507,8 @@ function Player({ book, files, mini, onSave, onBack, onExpand, onClose }) {
           {sheet === 'sleep' && <>
             <h3>Sleep timer</h3>
             {[15, 30, 45, 60].map((m) => <button key={m} className="opt" onClick={() => { a.current.volume = 1; setSleep({ end: Date.now() + m * 60000 }); setSheet(null); }}>{m} minutes</button>)}
-            <button className="opt" onClick={() => { setSleep({ end: 'part' }); setSheet(null); }}>End of this part</button>
+            {chap && chapterEnd > t && <button className="opt" onClick={() => { setSleep({ end: 'chapter', at: chapterEnd }); setSheet(null); }}>End of this chapter</button>}
+            {files.length > 1 && <button className="opt" onClick={() => { setSleep({ end: 'part' }); setSheet(null); }}>End of this part</button>}
             {sleep && <button className="opt danger" onClick={() => { a.current.volume = 1; setSleep(null); setSheet(null); }}>Turn off</button>}
           </>}
           {sheet === 'chapters' && <>
@@ -514,9 +588,10 @@ function Setup({ onClose }) {
   };
   return (
     <div className="page"><div className="pagein">
-      <div className="ptop"><span className="word">AURIS</span><button className="txtbtn" onClick={skip}>{first ? 'Skip' : 'Close'}</button></div>
-      <div className="deco"><Scallop id="s1" src="/icon-192.png" tight /><Scallop id="s2" letter="a" tight /></div>
-      <h2 className="hl"><span>Listen Anywhere,</span><br /><b>Resume Everywhere</b></h2>
+      <div className="ptop"><span className="word"><span className="brand-spark">✦</span>AURIS</span><button className="header-action" onClick={skip}>{first ? 'Skip for now' : 'Close'}</button></div>
+      <div className="setup-art"><SpaceArt scene="listener" /></div>
+      <span className="eyebrow">AURIS ON THIS DEVICE</span>
+      <h2 className="hl"><span>Listen anywhere.</span><br /><b>Return to your place.</b></h2>
       <p className="by">Name this device and enter your sync key. Your place in every book then follows you from PC to phone.</p>
       <label>Device name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
       <label>Sync key<input type="password" value={k} onChange={(e) => setK(e.target.value)} /></label>

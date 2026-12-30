@@ -2,6 +2,7 @@ import { Component } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './styles.css';
+import './theme.css';
 
 // Calls to the AURIS server give up after 5 seconds, so a slow server can never freeze the app.
 const nativeFetch = window.fetch.bind(window);

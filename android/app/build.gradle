@@ -1,0 +1,27 @@
+plugins {
+    id 'com.android.application'
+}
+
+def aurisUrl = providers.gradleProperty('aurisUrl').getOrElse('https://auris-v2.vercel.app/')
+if (!aurisUrl.startsWith('https://')) {
+    throw new GradleException('aurisUrl must be an HTTPS URL for the deployed AURIS site.')
+}
+def escapedAurisUrl = aurisUrl.replace('\\', '\\\\').replace('"', '\\"')
+
+android {
+    namespace 'com.auris.player'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.auris.player'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+        buildConfigField 'String', 'AURIS_URL', '"' + escapedAurisUrl + '"'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+}

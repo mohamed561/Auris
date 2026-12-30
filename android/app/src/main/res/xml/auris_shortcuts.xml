@@ -1,0 +1,13 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/auris_app_icon"
+        android:shortcutId="open_auris"
+        android:shortcutLongLabel="@string/shortcut_open_long"
+        android:shortcutShortLabel="@string/shortcut_open">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetClass="com.auris.player.MainActivity"
+            android:targetPackage="com.auris.player" />
+    </shortcut>
+</shortcuts>

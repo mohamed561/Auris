@@ -1,0 +1,5 @@
+<resources>
+    <string name="widget_description">AURIS audiobook playback controls</string>
+    <string name="shortcut_open">Open AURIS</string>
+    <string name="shortcut_open_long">Open the AURIS audiobook library</string>
+</resources>
