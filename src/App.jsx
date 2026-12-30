@@ -227,7 +227,7 @@ export default function App() {
               {msg && <p className="note" onClick={() => setMsg('')}>{msg}</p>}
               {!!recentBooks.length ? <>
                 <div className="section-heading shelf-heading"><h2>{hasListeningHistory ? 'Recently listened' : 'Recently added'}</h2><button onClick={() => setScreen('library')}>See all <span aria-hidden="true">›</span></button></div>
-                <div className="home-shelf">{recentBooks.map((b) => <Card key={b.id} b={b} onOpen={() => { if (b.remote) { setMsg(`Select the file(s) for "${b.title}" to link it on this device.`); add(); } else open(b); }} onMenu={setMenu} />)}</div>
+                <div className="home-shelf">{recentBooks.map((b) => <RecentBookCard key={b.id} b={b} onOpen={() => { if (b.remote) { setMsg(`Select the file(s) for "${b.title}" to link it on this device.`); add(); } else open(b); }} onMenu={setMenu} />)}</div>
               </> : <section className="home-empty"><SpaceArt scene="astronaut" /><div><span className="eyebrow">YOUR LIBRARY</span><h2>No audiobooks yet</h2><p>Add an audiobook from this device to get started.</p><button className="empty-add" onClick={add}><span aria-hidden="true">＋</span>Add audiobook</button></div></section>}
             </main>
           ) : (
@@ -278,6 +278,26 @@ function BookArtwork({ src, title, author, tight }) {
     {fallback && !tight && <div className="cover-fallback-copy"><span>AURIS · AUDIOBOOK</span><b>{title || 'Your next story'}</b>{author && <small>{author}</small>}</div>}
   </div>;
 }
+
+function RecentBookCard({ b, onOpen, onMenu }) {
+  const cover = useCover(b);
+  const [coverFailed, setCoverFailed] = useState(false);
+  useEffect(() => setCoverFailed(false), [cover]);
+  const duration = Number(b.duration) || 0;
+  const position = Number(b.position) || 0;
+  const progress = b.finished ? 100 : duration ? Math.max(0, Math.min(100, Math.round(position / duration * 100))) : 0;
+  return <article className="recent-book-card">
+    <button className="recent-book-cover" onClick={onOpen} aria-label={`Open ${b.title}`}>
+      {cover && !coverFailed ? <img src={cover} alt="" onError={() => setCoverFailed(true)} /> : <BookArtwork src="" title={b.title} author={b.author} />}
+    </button>
+    <button className="recent-book-progress" onClick={onOpen} aria-label={`Open ${b.title}; ${b.remote ? 'available on another device' : `${progress}% listened`}`}>
+      <span className="recent-progress-track"><i style={{ width: `${progress}%` }} /></span>
+      <small>{b.remote ? 'On another device' : `${progress}% listened`}</small>
+    </button>
+    <button className="dots recent-book-menu" aria-label={`Options for ${b.title}`} onClick={() => onMenu(b)}><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg></button>
+  </article>;
+}
+
 function Card({ b, onOpen, onMenu }) {
   const c = useCover(b), timer = useRef(0), fired = useRef(false);
   const [coverFailed, setCoverFailed] = useState(false);
