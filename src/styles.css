@@ -49,7 +49,7 @@ input:not([type=range]){background:var(--card);border:1px solid var(--line);colo
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .mini{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(440px,calc(100% - 24px));z-index:10;display:flex;align-items:center;gap:10px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 24px #0003;cursor:pointer;overflow:hidden}
-.mbar{position:absolute;left:0;right:0;top:0;height:2px;background:var(--line)}.mbar span{display:block;height:100%;background:var(--ink)}
+.mbar{position:absolute;left:0;right:0;top:0;height:2px;background:var(--line)}.mbar span{display:block;height:100%;background:var(--cover-accent,var(--ink))}
 .mt{flex:1;min-width:0;display:flex;flex-direction:column;text-align:left}.mt b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mt small{color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mbtn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none}.mbtn svg{width:20px;fill:var(--ink)}.mbtn.main{background:var(--ink)}.mbtn.main svg{fill:var(--bg)}
 .mbtn .x{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round}

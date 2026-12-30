@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
-import { getAll, getBook, putBook, getHandle, putHandle, device, fmt, mime, cleanName, hashText, fingerprint, readMeta, searchBooks, pickFiles, openHandle, copyLocal, readLocal, wantCopy, removeBook, removeLocal, pull, pullAll, pushMeta, push, toItem } from './lib.js';
+import { getAll, getBook, putBook, getHandle, putHandle, device, fmt, mime, cleanName, hashText, fingerprint, readMeta, searchBooks, pickFiles, openHandle, copyLocal, readLocal, wantCopy, removeBook, removeLocal, pull, pullAll, pushMeta, push, toItem, verifyPassKey } from './lib.js';
 import SpaceArt from './SpaceArt.jsx';
 
 const useCover = (b) => {
@@ -9,6 +9,53 @@ const useCover = (b) => {
 const cleanCh = (a) => (Array.isArray(a) ? a : []).map((c) => ({ title: String(c?.title ?? ''), start: Number(c?.start) || 0 }));
 const cancelled = (e) => e?.name === 'AbortError' || e?.message === 'none';
 const WAVEFORM = Array.from({ length: 72 }, (_, i) => Math.round(20 + 80 * (0.5 + 0.5 * Math.sin(i * 0.83) * Math.sin(i * 0.17))));
+
+function coverMainColor(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve('');
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const size = 40, canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+        const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
+        ctx.save(); ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); ctx.clip();
+        ctx.drawImage(img, (size - width) / 2, (size - height) / 2, width, height); ctx.restore();
+        const pixels = ctx.getImageData(0, 0, size, size).data, buckets = new Map();
+        for (let i = 0; i < pixels.length; i += 4) {
+          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2], max = Math.max(r, g, b), min = Math.min(r, g, b);
+          const saturation = max ? (max - min) / max : 0, light = (r * .2126 + g * .7152 + b * .0722);
+          if (pixels[i + 3] < 160 || saturation < .2 || light < 28 || light > 246) continue;
+          const key = `${r >> 5}:${g >> 5}:${b >> 5}`, item = buckets.get(key) || { r: 0, g: 0, b: 0, n: 0, score: 0 };
+          item.r += r; item.g += g; item.b += b; item.n++; item.score += .5 + saturation;
+          buckets.set(key, item);
+        }
+        const best = [...buckets.values()].sort((a, b) => b.score - a.score)[0];
+        if (!best) return resolve('');
+        resolve(`rgb(${Math.round(best.r / best.n)}, ${Math.round(best.g / best.n)}, ${Math.round(best.b / best.n)})`);
+      } catch { resolve(''); }
+    };
+    img.onerror = () => resolve('');
+    try {
+      const url = new URL(src, location.href);
+      img.src = url.origin === location.origin || url.protocol !== 'https:' ? src : `/api/cover-image?url=${encodeURIComponent(url.href)}`;
+    } catch { img.src = src; }
+  });
+}
+
+function croppedProfileImage(img, zoom, offset, stageSize) {
+  const output = 512, scale = Math.max(stageSize / img.naturalWidth, stageSize / img.naturalHeight) * zoom * (output / stageSize);
+  const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = output;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#101014'; ctx.fillRect(0, 0, output, output);
+  ctx.beginPath(); ctx.arc(output / 2, output / 2, output / 2, 0, Math.PI * 2); ctx.clip();
+  ctx.drawImage(img, (output - width) / 2 + offset.x * output / stageSize, (output - height) / 2 + offset.y * output / stageSize, width, height);
+  return canvas.toDataURL('image/jpeg', .86);
+}
 
 export default function App() {
   const [books, setBooks] = useState([]);
@@ -21,6 +68,7 @@ export default function App() {
   const [auto, setAuto] = useState(false);
   const [full, setFull] = useState(true);
   const [profile, setProfile] = useState(false), [remote, setRemote] = useState([]), [q, setQ] = useState('');
+  const [avatar, setAvatar] = useState(() => localStorage.getItem('profileAvatar') || '');
   const [screen, setScreen] = useState('home');
   const [libraryFilter, setLibraryFilter] = useState('all');
   const [sortOpen, setSortOpen] = useState(false);
@@ -215,7 +263,7 @@ export default function App() {
   const hasListeningHistory = books.some((b) => (b.updatedAt || 0) > 0);
   const recentLocal = [...books].sort((a, b) => Math.max(b.updatedAt || 0, b.addedAt || 0) - Math.max(a.updatedAt || 0, a.addedAt || 0));
   const recentBooks = [...recentLocal, ...ghosts].slice(0, 8);
-  const topbar = <header className="app-header"><h1 className="word"><span className="brand-spark">✦</span>AURIS</h1><button className="header-action add-top" onClick={add} aria-label="Add audiobook"><span aria-hidden="true">＋</span><b>Add</b></button>{inst && <button className="header-action install-action" onClick={() => { inst.prompt(); setInst(null); }}>Install</button>}<button className="profile-toggle" onClick={() => setProfile(true)} aria-label={device() || 'Open profile'}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7 19c.8-3 2.5-4.5 5-4.5s4.2 1.5 5 4.5M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg></button></header>;
+  const topbar = <header className="app-header"><h1 className="word"><span className="brand-spark">✦</span>AURIS</h1><button className="header-action add-top" onClick={add} aria-label="Add audiobook"><span aria-hidden="true">＋</span><b>Add</b></button>{inst && <button className="header-action install-action" onClick={() => { inst.prompt(); setInst(null); }}>Install</button>}<button className="profile-toggle" onClick={() => setProfile(true)} aria-label={device() || 'Open profile'}>{avatar ? <img src={avatar} alt="" /> : <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7 19c.8-3 2.5-4.5 5-4.5s4.2 1.5 5 4.5M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>}</button></header>;
   return (
     <div className="app">
       {cur && <Player key={cur.book.id + '-' + cur.n} {...cur} mini={!full} onSave={(p, k) => saveProgress(cur.book.id, p, k)} onBack={() => { setFull(false); refresh(); }} onExpand={() => setFull(true)} onClose={() => { setCur(null); refresh(); }} />}
@@ -257,7 +305,7 @@ export default function App() {
       {order && <Order items={order} onCancel={() => setOrder(null)} onDone={finishAdd} />}
       {edit && <Edit b={edit} auto={auto} onClose={async () => { setEdit(null); await refresh(); const f = cur && await getBook(cur.book.id); if (f) setCur((c) => c && { ...c, book: { ...c.book, title: f.title, author: f.author, coverUrl: f.coverUrl } }); }} />}
       {setup && <Setup onClose={() => { setSetup(false); syncMeta(); }} />}
-      {profile && <Profile books={books} refresh={refresh}
+      {profile && <Profile books={books} refresh={refresh} avatar={avatar} onAvatarChange={setAvatar}
         onClose={() => setProfile(false)}
         onListen={async (b) => { await putBook({ ...b, finished: false, position: 0, part: 0 }); setProfile(false); open(await getBook(b.id)); }}
         onMark={async (b, m) => {
@@ -330,6 +378,7 @@ function BottomNav({ active, onHome, onLibrary, onProfile }) {
 function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand, onClose }) {
   const a = useRef(), urlRef = useRef(''), partRef = useRef(0), startAt = useRef(0), started = useRef(false);
   const cover = useCover(book);
+  const [coverAccent, setCoverAccent] = useState('');
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [playing, setPlaying] = useState(false), [rate, setRate] = useState(1), [badge, setBadge] = useState(''), [part, setPart] = useState(0);
   const [progressScope, setProgressScope] = useState('title');
   const tap = useRef({ n: 0, dir: 0, timer: 0 });
@@ -338,6 +387,12 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
   const sleepRef = useRef(null), ac = useRef(null), gain = useRef(null);
   sleepRef.current = sleep;
   const [fs, setFs] = useState(false);
+  useEffect(() => {
+    let active = true;
+    coverMainColor(cover).then((color) => { if (active) setCoverAccent(color); });
+    return () => { active = false; };
+  }, [cover]);
+  const playerStyle = coverAccent ? { '--cover-accent': coverAccent } : undefined;
   const enterFs = () => { setFs(true); document.documentElement.requestFullscreen?.().catch(() => {}); };
   const leaveFs = () => { setFs(false); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); };
   useEffect(() => { const f = () => { if (!document.fullscreenElement) setFs(false); }; document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); }, []);
@@ -467,7 +522,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
     <>
       <audio ref={a} onTimeUpdate={(e) => { const time = e.target.currentTime; setT(time); if (sleepRef.current?.end === 'chapter' && sleepRef.current.at > 0 && time >= sleepRef.current.at - 0.2) { e.target.pause(); e.target.volume = 1; setSleep(null); } }} onPlay={() => { started.current = true; setPlaying(true); }} onPause={() => { setPlaying(false); save(false); }} onEnded={ended} onError={(e) => e.target.error?.code === 4 && alert('This browser cannot play that file format. Convert it to mp3 or m4b and add it again.')} />
       {mini ? (
-        <div className="mini" onClick={onExpand} role="button" aria-label="Open player">
+        <div className="mini" style={playerStyle} onClick={onExpand} role="button" aria-label="Open player">
           <span className="mbar"><span style={{ width: (dur ? (t / dur) * 100 : 0) + '%' }} /></span>
           <BookArtwork src={cover} title={book.title} author={book.author} tight />
           <span className="mt"><b>{book.title}</b><small>{book.author}</small></span>
@@ -475,7 +530,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
           <button className="mbtn" aria-label="Close player" onClick={(e) => { e.stopPropagation(); window.AurisWidget?.publish?.(JSON.stringify({ id: book.id, title: book.title, author: book.author || '', playing: false, position: Math.floor(t), duration: Math.floor(dur) })); onClose(); }}><svg className="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
         </div>
       ) : (
-    <section className="player">
+    <section className="player" style={playerStyle}>
       <div className="top player-top">
         <button className="circ" onClick={onBack} aria-label="Back to library"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
         <span className="player-top-label"><i />NOW LISTENING</span>
@@ -511,7 +566,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
         <button className="tool" onClick={enterFs}>Full screen</button>
       </div>
       {fs && (
-        <div className="fs">
+        <div className="fs" style={playerStyle}>
           <button className="circ fsx" onClick={leaveFs} aria-label="Exit full screen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
           <div className="fsart"><BookArtwork src={cover} title={book.title} author={book.author} record spinning={playing} />{badge && <span className="badge">{badge}</span>}</div>
           <p className="fstime"><b>{fmt(t)}</b> | {fmt(dur)}</p>
@@ -600,12 +655,11 @@ function Edit({ b, onClose, auto }) {
 function Setup({ onClose }) {
   const first = !device();
   const [name, setName] = useState(device() || (/Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Phone' : 'PC'));
-  const [k, setK] = useState(localStorage.getItem('syncKey') || ''), [s, setS] = useState(''), [pw, setPw] = useState('');
+  const [k, setK] = useState(localStorage.getItem('syncKey') || ''), [s, setS] = useState('');
   const skip = () => { if (first) localStorage.setItem('deviceName', name.trim() || 'Device'); onClose(); };
   const save = async () => {
     localStorage.setItem('deviceName', name.trim() || 'Device');
     localStorage.setItem('syncKey', k.trim());
-    if (pw.trim()) localStorage.setItem('passHash', await hashText('auris:' + pw.trim()));
     if (!k.trim()) return onClose();
     try { await pull(); onClose(); } catch { setS('Could not connect. Check the key and that the server is set up.'); }
   };
@@ -618,7 +672,6 @@ function Setup({ onClose }) {
       <p className="by">Name this device and enter your sync key. Your place in every book then follows you from PC to phone.</p>
       <label>Device name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
       <label>Sync key<input type="password" value={k} onChange={(e) => setK(e.target.value)} /></label>
-      <label>Pass key (asked later before the sync key can be changed)<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
       {s && <p className="note">{s}</p>}
       <button className="addbtn static" onClick={save}>Save</button>
     </div></div>
@@ -627,8 +680,56 @@ function Setup({ onClose }) {
 
 const fmtBytes = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB');
 
-function Profile({ books, onClose, onMark, onListen, refresh }) {
+function Profile({ books, onClose, onMark, onListen, refresh, avatar, onAvatarChange }) {
   const [open, setOpen] = useState('');
+  const [avatarNote, setAvatarNote] = useState('');
+  const [cropSrc, setCropSrc] = useState(''), [cropImage, setCropImage] = useState(null);
+  const [cropZoom, setCropZoom] = useState(1), [cropOffset, setCropOffset] = useState({ x: 0, y: 0 });
+  const avatarInput = useRef(null);
+  const cropStage = useRef(null), cropDrag = useRef(null);
+  useEffect(() => {
+    if (!cropSrc) { setCropImage(null); return; }
+    let active = true;
+    const img = new Image();
+    img.onload = () => { if (active) setCropImage(img); };
+    img.onerror = () => { if (active) setAvatarNote('Could not open that image. Try another one.'); };
+    img.src = cropSrc;
+    return () => { active = false; };
+  }, [cropSrc]);
+  const changeAvatar = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setAvatarNote('Choose an image file.'); return; }
+    setAvatarNote(''); setCropZoom(1); setCropOffset({ x: 0, y: 0 });
+    setCropSrc(URL.createObjectURL(file));
+  };
+  const clearAvatar = () => { localStorage.removeItem('profileAvatar'); onAvatarChange(''); setAvatarNote('Profile photo removed.'); };
+  const closeCrop = () => { if (cropSrc) URL.revokeObjectURL(cropSrc); setCropSrc(''); setCropImage(null); cropDrag.current = null; };
+  const saveAvatarCrop = () => {
+    if (!cropImage) return;
+    try {
+      const size = cropStage.current?.clientWidth || 320;
+      const data = croppedProfileImage(cropImage, cropZoom, cropOffset, size);
+      localStorage.setItem('profileAvatar', data); onAvatarChange(data);
+      setAvatarNote('Profile photo updated on this device.'); closeCrop();
+    } catch { setAvatarNote('Could not save that crop. Try another image.'); }
+  };
+  const startCropDrag = (event) => {
+    if (!cropImage) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    cropDrag.current = { x: event.clientX, y: event.clientY, offset: cropOffset };
+  };
+  const moveCrop = (event) => {
+    if (!cropDrag.current || !cropImage) return;
+    const stageSize = cropStage.current?.clientWidth || 320;
+    const scale = Math.max(stageSize / cropImage.naturalWidth, stageSize / cropImage.naturalHeight) * cropZoom;
+    const maxX = Math.max(0, (cropImage.naturalWidth * scale - stageSize) / 2);
+    const maxY = Math.max(0, (cropImage.naturalHeight * scale - stageSize) / 2);
+    const x = cropDrag.current.offset.x + event.clientX - cropDrag.current.x;
+    const y = cropDrag.current.offset.y + event.clientY - cropDrag.current.y;
+    setCropOffset({ x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) });
+  };
   const marks = books.flatMap((b) => (b.marks || []).map((m) => ({ b, m }))).sort((x, y) => y.m.at - x.m.at);
   const done = books.filter((b) => b.finished);
   const cat = (k, title, count, body) => (
@@ -638,9 +739,19 @@ function Profile({ books, onClose, onMark, onListen, refresh }) {
     </section>
   );
   return (
+    <>
     <div className="page"><div className="pagein">
       <div className="ptop"><button className="circ" onClick={onClose} aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button><span className="word" style={{ textAlign: 'center' }}>Profile</span><span style={{ width: 42 }} /></div>
-      <h2 className="hl"><span>{device()}</span></h2>
+      <section className="profile-identity">
+        <button className="profile-avatar" onClick={() => avatarInput.current?.click()} aria-label="Choose profile photo">
+          {avatar ? <img src={avatar} alt="Profile" /> : <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>}
+          <span aria-hidden="true">＋</span>
+        </button>
+        <input ref={avatarInput} className="avatar-file" type="file" accept="image/*" onChange={changeAvatar} />
+        <h2>{device() || 'Your profile'}</h2>
+        <div className="profile-photo-actions"><button className="ghost" onClick={() => avatarInput.current?.click()}>{avatar ? 'Change photo' : 'Add photo'}</button>{avatar && <button className="ghost" onClick={clearAvatar}>Remove</button>}</div>
+        {avatarNote && <p className="profile-note" role="status">{avatarNote}</p>}
+      </section>
       {cat('dev', 'Device and sync', null, <DeviceBox />)}
       {cat('marks', 'Bookmarks', marks.length, marks.length ? marks.map(({ b, m }) => (
         <div className="rowi" key={m.id}>
@@ -653,19 +764,40 @@ function Profile({ books, onClose, onMark, onListen, refresh }) {
       )) : <p className="by">No finished books yet.</p>)}
       {cat('store', 'Storage', null, <StorageBox books={books} />)}
     </div></div>
+    {cropSrc && <div className="modal crop-modal" onClick={(event) => { if (event.target === event.currentTarget) closeCrop(); }}>
+      <div className="sheet crop-sheet" role="dialog" aria-modal="true" aria-labelledby="crop-title">
+        <h3 id="crop-title">Crop profile photo</h3>
+        <p className="by crop-instructions">Drag the photo to center the part you want. Adjust the zoom below.</p>
+        <div ref={cropStage} className="crop-stage" onPointerDown={startCropDrag} onPointerMove={moveCrop} onPointerUp={() => { cropDrag.current = null; }} onPointerCancel={() => { cropDrag.current = null; }}>
+          {cropImage ? <img src={cropSrc} alt="Photo crop preview" draggable="false" style={{ left: `calc(50% + ${cropOffset.x}px)`, top: `calc(50% + ${cropOffset.y}px)`, transform: `translate(-50%, -50%) scale(${cropZoom})` }} /> : <span>Loading image…</span>}
+        </div>
+        <label className="crop-zoom">Zoom<input type="range" min="1" max="3" step="0.02" value={cropZoom} onChange={(event) => { setCropZoom(Number(event.target.value)); setCropOffset({ x: 0, y: 0 }); }} /></label>
+        <div className="actions"><button className="ghost" onClick={closeCrop}>Cancel</button><button className="primary" disabled={!cropImage} onClick={saveAvatarCrop}>Use photo</button></div>
+      </div>
+    </div>}
+    </>
   );
 }
 
 function DeviceBox() {
-  const has = !!localStorage.getItem('passHash');
-  const [unlocked, setUnlocked] = useState(!has), [pw, setPw] = useState(''), [err, setErr] = useState('');
-  const [name, setName] = useState(device()), [k, setK] = useState(localStorage.getItem('syncKey') || ''), [np, setNp] = useState(''), [s, setS] = useState('');
-  const unlock = async () => { if ((await hashText('auris:' + pw)) === localStorage.getItem('passHash')) { setUnlocked(true); setErr(''); } else setErr('Wrong pass key.'); };
+  const [unlocked, setUnlocked] = useState(false), [pw, setPw] = useState(''), [err, setErr] = useState('');
+  const [name, setName] = useState(device()), [k, setK] = useState(localStorage.getItem('syncKey') || ''), [s, setS] = useState('');
+  useEffect(() => {
+    if (!k) { setS('Add the same sync key on your other device to sync.'); return; }
+    let active = true;
+    pull().then(() => { if (active) setS('Connected to the sync server.'); }).catch(() => { if (active) setS('Could not connect. Check this device’s sync key and server.'); });
+    return () => { active = false; };
+  }, []);
+  const unlock = async () => {
+    try { await verifyPassKey(pw); setUnlocked(true); setErr(''); }
+    catch (e) { setErr(e.message === 'passkey service unavailable' ? 'Pass key service is not configured on the server.' : 'Wrong pass key.'); }
+  };
   const save = async () => {
     localStorage.setItem('deviceName', name.trim() || 'Device');
     localStorage.setItem('syncKey', k.trim());
-    if (np.trim()) localStorage.setItem('passHash', await hashText('auris:' + np.trim()));
-    try { await pull(); setS('Saved and connected.'); } catch { setS('Saved, but could not connect. Check the sync key.'); }
+    if (!k.trim()) { setS('Saved on this device. Add the same sync key on your other device to sync.'); return; }
+    try { await pull(); setS('Connected. Use this same sync key on your other device.'); }
+    catch { setS('Saved, but could not connect. Check the sync key and server.'); }
   };
   if (!unlocked) return (<>
     <p className="by">Enter your pass key to change the device name or the sync key.</p>
@@ -675,7 +807,6 @@ function DeviceBox() {
   return (<>
     <label>Device name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
     <label>Sync key<input type="password" value={k} onChange={(e) => setK(e.target.value)} /></label>
-    <label>{has ? 'New pass key (optional)' : 'Create a pass key'}<input type="password" value={np} onChange={(e) => setNp(e.target.value)} /></label>
     {s && <p className="note">{s}</p>}
     <button className="primary" onClick={save}>Save</button>
   </>);

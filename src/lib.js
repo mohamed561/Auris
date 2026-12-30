@@ -3,6 +3,8 @@ import { parseBlob } from 'music-metadata';
 
 const bookStore = createStore('auris-books', 'books');
 const handleStore = createStore('auris-handles', 'handles');
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const hashText = async (t) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
 export const getAll = () => values(bookStore);
 export const getBook = (id) => get(id, bookStore);
 export const putBook = (b) => set(b.id, b, bookStore);
@@ -21,8 +23,6 @@ export const mime = (f) => {
 };
 export const cleanName = (n) => n.replace(/\.[^.]+$/, '').replace(/[_.]+/g, ' ').replace(/[\s-]*(part|pt|cd|disc|disk)?[\s-]*\d+$/i, '').trim() || n;
 
-const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-export const hashText = async (t) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
 // Same file on any device gives the same fingerprint: first 256 KB + last 256 KB + size.
 export async function fingerprint(file) {
   const n = 262144;
@@ -81,6 +81,11 @@ export async function openHandle(h) {
 
 const key = () => localStorage.getItem('syncKey') || '';
 const hdr = () => ({ 'content-type': 'application/json', 'x-sync-key': key() });
+export async function verifyPassKey(passKey) {
+  const r = await fetch('/api/passkey', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passKey }) });
+  if (!r.ok) throw new Error(r.status === 503 ? 'passkey service unavailable' : 'pass key rejected');
+  return true;
+}
 export const toItem = (b) => ({ id: b.id, part: b.part || 0, position: b.position || 0, duration: b.duration || 0, updatedAt: b.updatedAt || 0, finished: !!b.finished, title: b.title, author: b.author, device: device() });
 export async function pull() {
   if (!key()) return {};

@@ -1,6 +1,7 @@
 node_modules
 dist
 .vercel
-.env*
+.env
+.env.*
 SYNC_KEY.txt
 /art-originals/

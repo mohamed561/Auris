@@ -14,6 +14,8 @@ Local dev with the API: `npm install` then `npx vercel dev`.
 ## Visual theme and artwork
 The UI uses a single black, glass-inspired theme. The library and player continue to use each book's cover art. Space illustrations are loaded locally from `public/art/astronaut-music.webp`, `public/art/nebula-orbit.webp`, and `public/art/dream-listener.webp`. The full-size PNG originals are preserved in the local, ignored `art-originals/` folder. If an illustration is unavailable, the UI draws local vector fallback artwork and makes no extra image API requests.
 
+The device settings pass key is checked by the server with the private `APP_PASS_KEY` environment variable. Set it in Vercel as a Secret for production, preview, and development; `.env` is ignored for local development. The profile photo is stored only on the current device. Sync uses the same server sync key on each device, while audio files remain local.
+
 ## Android app and home screen widget
 The `android/` folder contains an Android host app and an AURIS playback widget. The widget shows the current book and progress, with play/pause and 10-second skip buttons. The web app remains the playback engine, so tapping a widget control opens AURIS to carry out the action.
 
