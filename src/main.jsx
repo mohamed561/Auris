@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './styles.css';
 
+// Calls to the AURIS server give up after 5 seconds, so a slow server can never freeze the app.
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (u, o = {}) => (String(u).startsWith('/api/') && !o.signal ? nativeFetch(u, { ...o, signal: AbortSignal.timeout(5000) }) : nativeFetch(u, o));
+
 // Shows what went wrong instead of a blank screen, and lets the user recover.
 class Boundary extends Component {
   state = { err: null };
