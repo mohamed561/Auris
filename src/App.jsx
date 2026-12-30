@@ -269,13 +269,14 @@ export default function App() {
   );
 }
 
-function BookArtwork({ src, title, author, tight }) {
+function BookArtwork({ src, title, author, tight, record = false, spinning = false }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   const fallback = !src || failed;
-  return <div className={`book-cover${tight ? ' tight' : ''}${fallback ? ' fallback' : ''}`}>
+  return <div className={`book-cover${tight ? ' tight' : ''}${record ? ' record-disc' : ''}${record && spinning ? ' spinning' : ''}${fallback ? ' fallback' : ''}`}>
     <img src={fallback ? '/art/nebula-orbit.webp' : src} alt={fallback ? '' : `${title || 'Audiobook'} cover`} onError={(e) => { if (fallback) e.currentTarget.style.display = 'none'; else setFailed(true); }} />
     {fallback && !tight && <div className="cover-fallback-copy"><span>AURIS · AUDIOBOOK</span><b>{title || 'Your next story'}</b>{author && <small>{author}</small>}</div>}
+    {record && <span className="record-sheen" aria-hidden="true" />}
   </div>;
 }
 
@@ -479,7 +480,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
         <button className="circ" onClick={onBack} aria-label="Back to library"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
         <span className="player-top-label"><i />NOW LISTENING</span>
       </div>
-      <div className="art"><BookArtwork src={cover} title={book.title} author={book.author} />{badge && <span className="badge">{badge}</span>}</div>
+      <div className="art"><BookArtwork src={cover} title={book.title} author={book.author} record spinning={playing} />{badge && <span className="badge">{badge}</span>}</div>
       <h2 className="bt">{book.title}</h2><p className="by">{book.author}</p>
       {chap && <p className="by chap">{chap.title}</p>}
       <div className="player-progress">
@@ -512,7 +513,7 @@ function Player({ book, files, mini, widgetAction = '', onSave, onBack, onExpand
       {fs && (
         <div className="fs">
           <button className="circ fsx" onClick={leaveFs} aria-label="Exit full screen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
-          <div className="fsart"><BookArtwork src={cover} title={book.title} author={book.author} />{badge && <span className="badge">{badge}</span>}</div>
+          <div className="fsart"><BookArtwork src={cover} title={book.title} author={book.author} record spinning={playing} />{badge && <span className="badge">{badge}</span>}</div>
           <p className="fstime"><b>{fmt(t)}</b> | {fmt(dur)}</p>
           <h2 className="bt">{book.title}</h2>
           <div className="ctl">

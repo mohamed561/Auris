@@ -1400,6 +1400,97 @@ input:not([type=range]) {
   object-fit: cover;
 }
 
+.book-cover.record-disc {
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.17);
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at center, #17171a 0 1px, #0b0b0d 2px 4px, #141417 5px 6px);
+  box-shadow: 0 24px 60px #000b, inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 5px rgba(255,255,255,.025);
+  animation: record-spin 20s linear infinite;
+  animation-play-state: paused;
+}
+
+.book-cover.record-disc.spinning {
+  animation-play-state: running;
+}
+
+.book-cover.record-disc::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 3%;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at center, transparent 0 5px, rgba(255,255,255,.07) 6px, transparent 7px 10px);
+  pointer-events: none;
+}
+
+.book-cover.record-disc > img {
+  width: 42%;
+  height: 42%;
+  position: absolute;
+  z-index: 1;
+  top: 29%;
+  left: 29%;
+  border: 3px solid #17171a;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.2), 0 3px 12px #000a;
+}
+
+.book-cover.record-disc.fallback::after {
+  display: none;
+}
+
+.record-disc .cover-fallback-copy {
+  z-index: 2;
+  inset: 31%;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+  text-align: center;
+}
+
+.record-disc .cover-fallback-copy > span,
+.record-disc .cover-fallback-copy small {
+  display: none;
+}
+
+.record-disc .cover-fallback-copy b {
+  font-size: clamp(7px, 1.8vw, 12px);
+  letter-spacing: -.03em;
+  line-height: 1.05;
+  -webkit-line-clamp: 3;
+}
+
+.record-sheen {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border-radius: 50%;
+  background: linear-gradient(128deg, transparent 37%, rgba(255,255,255,.055) 48%, transparent 59%);
+  pointer-events: none;
+}
+
+.record-sheen::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid rgba(255,255,255,.4);
+  border-radius: 50%;
+  background: #08080a;
+  box-shadow: 0 0 0 3px rgba(0,0,0,.3);
+  transform: translate(-50%, -50%);
+}
+
+@keyframes record-spin {
+  to { transform: rotate(360deg); }
+}
+
 .book-cover.fallback::after {
   content: '';
   position: absolute;
@@ -1779,8 +1870,8 @@ input:not([type=range]) {
 }
 
 .fsart {
-  width: min(72vw, 46vh, 520px);
-  aspect-ratio: .78;
+  width: min(70vw, 50vh, 520px);
+  aspect-ratio: 1;
 }
 
 @media (min-width: 620px) {
@@ -1840,5 +1931,9 @@ input:not([type=range]) {
     transition-duration: .01ms !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
+  }
+
+  .book-cover.record-disc {
+    animation: none !important;
   }
 }
