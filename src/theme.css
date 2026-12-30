@@ -383,8 +383,8 @@ input:focus-visible {
   display: -webkit-box;
   overflow: hidden;
   color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1.2;
   text-overflow: ellipsis;
   -webkit-box-orient: vertical;
@@ -394,7 +394,7 @@ input:focus-visible {
 .recent-book-author {
   overflow: hidden;
   color: var(--mu);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
