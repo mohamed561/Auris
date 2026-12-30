@@ -291,8 +291,10 @@ function RecentBookCard({ b, onOpen, onMenu }) {
       {cover && !coverFailed ? <img src={cover} alt="" onError={() => setCoverFailed(true)} /> : <BookArtwork src="" title={b.title} author={b.author} />}
     </button>
     <button className="recent-book-progress" onClick={onOpen} aria-label={`Open ${b.title}; ${b.remote ? 'available on another device' : `${progress}% listened`}`}>
+      <b className="recent-book-title">{b.title}</b>
+      <span className="recent-book-author">{b.author || (b.remote ? 'On another device' : 'Audiobook')}</span>
       <span className="recent-progress-track"><i style={{ width: `${progress}%` }} /></span>
-      <small>{b.remote ? 'On another device' : `${progress}% listened`}</small>
+      <small>{b.remote ? 'Synced' : `${progress}% listened`}</small>
     </button>
     <button className="dots recent-book-menu" aria-label={`Options for ${b.title}`} onClick={() => onMenu(b)}><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg></button>
   </article>;
